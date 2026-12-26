@@ -1,0 +1,69 @@
+name: RabidProof
+on:
+  pull_request:
+permissions:
+  id-token: write
+  contents: read
+  checks: write
+jobs:
+  rabidproof:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        id: checkout
+        continue-on-error: true
+        timeout-minutes: 5
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v7
+        id: setup_node
+        continue-on-error: true
+        timeout-minutes: 5
+        with:
+          node-version: "lts/*"
+      - name: Install
+        id: install
+        if: always()
+        continue-on-error: true
+        timeout-minutes: 10
+        run: npm ci
+      - name: Run the tests
+        if: always()
+        timeout-minutes: 20
+        run: |
+          set +e
+          failed=
+          [ "${{ steps.checkout.outcome }}" = "failure" ] && [ -z "$failed" ] && failed=checkout
+          [ "${{ steps.setup_node.outcome }}" = "failure" ] && [ -z "$failed" ] && failed=setup_node
+          [ "${{ steps.install.outcome }}" = "failure" ] && [ -z "$failed" ] && failed=install
+          if [ -n "$failed" ]; then
+            FAILED_STEP="$failed" python3 -c 'import json,os; open("results.json","w").write(json.dumps({"passed":0,"failed":1,"skipped":0,"total":1,"command":os.environ["FAILED_STEP"]}))'
+            exit 0
+          fi
+          timeout 15m bash -c 'npm test' | tee test-out.txt
+          code=${PIPESTATUS[0]}
+          if [ "$code" -eq 124 ]; then
+            : > test-out.txt
+            FAILED_STEP="tests timed out" python3 -c 'import json,os; open("results.json","w").write(json.dumps({"passed":0,"failed":1,"skipped":0,"total":1,"command":os.environ["FAILED_STEP"]}))'
+            exit 0
+          fi
+          exit 0
+      - uses: jimmyleast/rabidproof/integrations/github-action@main
+        if: always()
+        with:
+          pytest-output: test-out.txt
+          results-file: results.json
+          claim-text: ${{ github.event.pull_request.body }}
+          branch: ${{ github.head_ref }}
+      - name: Fail when setup failed
+        if: always()
+        run: |
+          failed=
+          [ "${{ steps.checkout.outcome }}" = "failure" ] && [ -z "$failed" ] && failed=checkout
+          [ "${{ steps.setup_node.outcome }}" = "failure" ] && [ -z "$failed" ] && failed=setup_node
+          [ "${{ steps.install.outcome }}" = "failure" ] && [ -z "$failed" ] && failed=install
+          if [ -n "$failed" ]; then
+            echo "setup step failed: $failed"
+            exit 1
+          fi
